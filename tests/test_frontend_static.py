@@ -959,13 +959,34 @@ class TestNewFeatureStatic(unittest.TestCase):
         self.assertIn("class=\"classink-grade-input\"", app)
         self.assertIn("findClassInkGradeNeighbor(input, direction)", app)
         self.assertIn("data-grid-row=", app)
+        self.assertIn("Enregistrer mes notes et présences sur le serveur (Internet)", app)
         self.assertIn("Transmettre les notes et présences à PrimeInk (Intranet)", app)
+        self.assertIn("Synchroniser sur Internet et Intranet", app)
         self.assertIn('id="presence-slot"', app)
         self.assertIn("slotKey: selectedSlot", app)
-        sync = app.split("async function syncWithIntranet()", 1)[1].split("/* ==========================================================================", 1)[0]
-        self.assertIn("intranetAuthHeaders()", sync)
+
+        cloud = app.split("async function sendClassInkToCloud()", 1)[1].split(
+            "async function sendClassInkToIntranet()", 1
+        )[0]
+        self.assertIn("cloudAuthHeaders()", cloud)
+        self.assertIn('/api/sync/classnet-app', cloud)
+        self.assertIn("withoutSecrets(db)", cloud)
+        self.assertIn("db.pendingCommits = 0;", cloud)
+
+        intranet = app.split("async function sendClassInkToIntranet()", 1)[1].split(
+            "async function syncWithCloud()", 1
+        )[0]
+        self.assertIn("intranetAuthHeaders()", intranet)
         self.assertIn("classink_intranet_token", app)
-        self.assertNotIn("showCustomPrompt", sync)
+        self.assertNotIn("db.pendingCommits = 0;", intranet)
+
+        combined = app.split("async function syncWithBoth()", 1)[1].split(
+            "/* ==========================================================================", 1
+        )[0]
+        self.assertIn("Promise.allSettled", combined)
+        self.assertIn("sendClassInkToCloud()", combined)
+        self.assertIn("sendClassInkToIntranet()", combined)
+        self.assertNotIn("showCustomPrompt", intranet)
         self.assertIn("courseCatalog: data.courseCatalog || {}", app)
         self.assertIn('id="support-settings-card"', app)
         self.assertNotIn("button.style.cssText = ", app)
