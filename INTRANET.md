@@ -6,6 +6,16 @@ Ce service Python est un relais local. Il reçoit les moyennes, présences, cond
 
 Il n'héberge aucun compte, ne fait aucun calcul scolaire, ne gère aucune classe et ne remplace pas PrimeInk.
 
+## Coexistence avec la synchronisation Internet
+
+La passerelle Intranet est un canal supplémentaire : elle ne remplace pas la synchronisation Internet historique de ClassInk App.
+
+- **Internet** : le bouton d'envoi Internet conserve l'API cloud `POST /api/sync/classnet-app`, avec le jeton de session Cloud et la sauvegarde complète validée côté serveur.
+- **Intranet** : le bouton Intranet transmet le paquet métier limité à `POST /api/intranet/sync`, avec le jeton dédié au relais ; PrimeInk le récupère ensuite sur le réseau local.
+- **Les deux** : le bouton de synchronisation combinée lance les deux canaux indépendamment et affiche séparément leur résultat. L'échec d'un canal ne bloque pas l'autre.
+
+Un accusé de réception du relais Intranet signifie uniquement que le paquet est temporairement en mémoire vive. Il ne remplace pas la confirmation de sauvegarde Cloud et ne doit pas, à lui seul, être présenté comme une sauvegarde complète de ClassInk.
+
 ## Stockage
 
 - Aucune base de données.
