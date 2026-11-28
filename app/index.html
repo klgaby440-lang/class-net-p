@@ -630,8 +630,10 @@
         <div id="periods-container"></div>
 
         <div class="push-actions">
-            <button class="btn-primary" id="syncIntranetButton" onclick="syncWithIntranet()">Transmettre les notes et présences à PrimeInk (Intranet)</button>
-            <p class="form-hint" style="width:100%;margin:0;">Les données restent sur cet appareil et sont transférées au réseau local de l'établissement quand il est disponible.</p>
+            <button class="btn-primary" id="syncCloudButton" onclick="syncWithCloud()">Enregistrer mes notes et présences sur le serveur (Internet)</button>
+            <button class="btn-secondary" id="syncIntranetButton" onclick="syncWithIntranet()">Transmettre les notes et présences à PrimeInk (Intranet)</button>
+            <button class="btn-secondary" id="syncBothButton" onclick="syncWithBoth()">Synchroniser sur Internet et Intranet</button>
+            <p class="form-hint" style="width:100%;margin:0;">Les deux canaux sont indépendants : choisissez Internet, Intranet ou les deux. Les données restent également conservées sur cet appareil.</p>
         </div>
     </main>
 
@@ -3433,53 +3435,126 @@ async function postIntranetPacket(baseUrl, payload, headers) {
     return result;
 }
 
-async function syncWithIntranet() {
-    const headers = intranetAuthHeaders();
-    if (!headers.Authorization) {
-        await showCustomAlert("Le jeton intranet dédié est absent. Vérifiez que le serveur ClassInk possède INTRANET_AUTH_SECRET, puis reconnectez-vous à votre espace scolaire.");
-        return;
+async function sendClassInkToCloud() {
+    if (!navigator.onLine) {
+        throw new Error("Mode hors ligne : une connexion Internet est requise pour envoyer les notes au serveur.");
     }
 
-    const button = document.getElementById("syncIntranetButton");
+    const headers = cloudAuthHeaders();
+    if (!headers.Authorization) {
+        throw new Error("Connectez-vous à votre compte enseignant avant d'envoyer les notes sur Internet.");
+    }
+
+    saveDB();
+    const response = await classInkFetchWithTimeout(
+        CLOUD_AUTH_URL + "/api/sync/classnet-app",
+        {
+            method: "POST",
+            headers,
+            cache: "no-store",
+            body: JSON.stringify(withoutSecrets(db))
+        },
+        30000
+    );
+    const result = await response.json().catch(() => ({}));
+
+    if (response.status === 401 || response.status === 403) {
+        throw new Error(result.detail || "Session enseignante absente ou expirée. Reconnectez-vous.");
+    }
+    if (!response.ok || !result.status) {
+        throw new Error(result.detail || result.message || "Le serveur Internet a refusé les données.");
+    }
+
+    // Seule la sauvegarde Cloud complète permet de remettre à zéro le compteur local.
+    db.pendingCommits = 0;
+    saveDB();
+    return result;
+}
+
+async function sendClassInkToIntranet() {
+    const headers = intranetAuthHeaders();
+    if (!headers.Authorization) {
+        throw new Error("Le jeton intranet dédié est absent. Vérifiez INTRANET_AUTH_SECRET sur Render, puis reconnectez-vous à votre espace scolaire.");
+    }
+
+    saveDB();
+    const payload = buildPrimeInkTransferEnvelope();
+    let receipt = null;
+    let successfulUrl = "";
+    let lastError = null;
+
+    for (const baseUrl of [CONFIG.PRIMARY_URL, CONFIG.FALLBACK_URL]) {
+        try {
+            receipt = await postIntranetPacket(baseUrl, payload, headers);
+            successfulUrl = baseUrl;
+            break;
+        } catch (error) {
+            lastError = error;
+            if (error && [400, 401, 403, 413, 422, 429, 503].includes(error.status)) {
+                throw error;
+            }
+        }
+    }
+
+    if (!receipt) {
+        throw new Error(
+            lastError && lastError.message
+                ? lastError.message
+                : "La passerelle Intranet est injoignable. Les données locales sont conservées ; réessayez lorsque le réseau local sera disponible."
+        );
+    }
+
+    // L'intranet ne transmet qu'un sous-ensemble destiné à PrimeInk.
+    // Il ne doit donc jamais effacer l'état d'attente de la synchronisation Cloud complète.
+    return { receipt, url: successfulUrl };
+}
+
+async function syncWithCloud() {
+    const button = document.getElementById("syncCloudButton");
     if (button) {
         button.disabled = true;
-        button.textContent = "Transmission en cours…";
+        button.textContent = "Envoi Internet en cours…";
     }
 
     try {
-        saveDB();
-        const payload = buildPrimeInkTransferEnvelope();
-        let receipt = null;
-        let successfulUrl = "";
-
-        for (const baseUrl of [CONFIG.PRIMARY_URL, CONFIG.FALLBACK_URL]) {
-            try {
-                receipt = await postIntranetPacket(baseUrl, payload, headers);
-                successfulUrl = baseUrl;
-                break;
-            } catch (error) {
-                if (error && (error.status === 401 || error.status === 403 || error.status === 422 || error.status === 413)) {
-                    throw error;
-                }
-            }
-        }
-
-        if (!receipt) {
-            throw new Error("La passerelle Intranet est injoignable. Vos données restent conservées sur cet appareil ; réessayez lorsque le réseau local sera disponible.");
-        }
-
-        db.pendingCommits = 0;
-        saveDB();
+        const result = await sendClassInkToCloud();
+        const rejected = Array.isArray(result.warnings_or_errors) ? result.warnings_or_errors.length : 0;
         await showCustomAlert(
-            "Transmission reçue par la passerelle de l'établissement. PrimeInk la récupérera automatiquement sur le réseau local. Référence : " +
-            receipt.receipt_id + ". Les données sont conservées temporairement en mémoire vive, sans stockage permanent.",
-            "Envoi vers PrimeInk"
+            (result.message || "Notes et présences enregistrées sur le serveur Internet.") +
+            (rejected ? " Certaines lignes ont été rejetées : " + rejected + ". Vérifiez les avertissements." : ""),
+            "Synchronisation Internet"
+        );
+    } catch (error) {
+        logSystemEvent("error", "Erreur lors de l'envoi des données ClassInk vers le serveur Internet.", error);
+        await showCustomAlert(error && error.message ? error.message : "Envoi Internet impossible.");
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = "Enregistrer mes notes et présences sur le serveur (Internet)";
+        }
+    }
+}
+
+async function syncWithIntranet() {
+    const button = document.getElementById("syncIntranetButton");
+    if (button) {
+        button.disabled = true;
+        button.textContent = "Transmission Intranet en cours…";
+    }
+
+    try {
+        const result = await sendClassInkToIntranet();
+        await showCustomAlert(
+            "La passerelle Intranet a reçu le paquet. PrimeInk le récupérera automatiquement sur le réseau local. Référence : " +
+            result.receipt.receipt_id +
+            ". Le paquet reste temporairement en mémoire vive jusqu'à l'accusé de réception de PrimeInk.",
+            "Synchronisation Intranet"
         );
     } catch (error) {
         logSystemEvent("error", "Échec de la transmission vers la passerelle Intranet.", error);
         await showCustomAlert(error && error.message
             ? error.message
-            : "La transmission a échoué. Les données locales n'ont pas été effacées.");
+            : "La transmission Intranet a échoué. Les données locales n'ont pas été effacées.");
     } finally {
         if (button) {
             button.disabled = false;
@@ -3488,11 +3563,58 @@ async function syncWithIntranet() {
     }
 }
 
-// Compatibilité avec les anciens raccourcis et installations déjà ouvertes.
-async function saveOfflineCommit() {
-    return syncWithIntranet();
+async function syncWithBoth() {
+    const buttons = ["syncCloudButton", "syncIntranetButton", "syncBothButton"]
+        .map(id => document.getElementById(id))
+        .filter(Boolean);
+    const labels = buttons.map(button => button.textContent);
+    buttons.forEach(button => { button.disabled = true; });
+    const bothButton = document.getElementById("syncBothButton");
+    if (bothButton) bothButton.textContent = "Synchronisation double en cours…";
+
+    try {
+        saveDB();
+        const outcomes = await Promise.allSettled([
+            sendClassInkToCloud(),
+            sendClassInkToIntranet()
+        ]);
+        const cloud = outcomes[0];
+        const intranet = outcomes[1];
+
+        const cloudMessage = cloud.status === "fulfilled"
+            ? "Internet : données enregistrées sur le serveur."
+            : "Internet : échec — " + (cloud.reason && cloud.reason.message ? cloud.reason.message : "erreur inconnue");
+        const intranetMessage = intranet.status === "fulfilled"
+            ? "Intranet : paquet reçu par la passerelle (" + intranet.value.receipt.receipt_id + "). PrimeInk doit encore le récupérer et le sauvegarder."
+            : "Intranet : échec — " + (intranet.reason && intranet.reason.message ? intranet.reason.message : "erreur inconnue");
+
+        if (cloud.status === "rejected") {
+            logSystemEvent("error", "Échec du canal Internet pendant la synchronisation double.", cloud.reason);
+        }
+        if (intranet.status === "rejected") {
+            logSystemEvent("error", "Échec du canal Intranet pendant la synchronisation double.", intranet.reason);
+        }
+
+        await showCustomAlert(
+            cloudMessage + "\n\n" + intranetMessage +
+            "\n\nLes deux transmissions sont indépendantes : tu peux relancer uniquement le canal en échec.",
+            cloud.status === "fulfilled" && intranet.status === "fulfilled"
+                ? "Synchronisation Internet + Intranet"
+                : "Synchronisation partielle"
+        );
+    } catch (error) {
+        logSystemEvent("error", "Erreur pendant la synchronisation combinée ClassInk.", error);
+        await showCustomAlert(error && error.message ? error.message : "La synchronisation combinée a échoué.");
+    } finally {
+        buttons.forEach((button,index) => {
+            button.disabled = false;
+            button.textContent = labels[index];
+        });
+    }
 }
-async function syncWithCloud() {
+
+// Compatibilité avec les anciens raccourcis Push Off Wi-Fi.
+async function saveOfflineCommit() {
     return syncWithIntranet();
 }
 
