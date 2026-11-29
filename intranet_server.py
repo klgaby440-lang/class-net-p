@@ -308,8 +308,33 @@ async def acknowledge_primeink_save(
     return {"status": True, "acknowledged": removed}
 
 
+def _configure_startup_secret() -> None:
+    """Demande la clé dédiée sans l'afficher quand le serveur est lancé seul."""
+    if _auth_secret():
+        return
+
+    from getpass import getpass
+
+    print("\\nClassInk Intranet - configuration du relais")
+    print("Saisissez la même clé INTRANET_AUTH_SECRET que celle configurée sur Render.")
+    print("La saisie reste masquée et la clé n'est pas enregistrée dans un fichier.")
+    try:
+        secret = getpass("Clé intranet : ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\\nDémarrage annulé.")
+        raise SystemExit(2)
+
+    if len(secret) < 32:
+        print("Erreur : la clé intranet doit contenir au moins 32 caractères.")
+        raise SystemExit(2)
+
+    os.environ["INTRANET_AUTH_SECRET"] = secret
+
+
 if __name__ == "__main__":
     import uvicorn
+
+    _configure_startup_secret()
 
     certfile = os.getenv("INTRANET_SSL_CERTFILE")
     keyfile = os.getenv("INTRANET_SSL_KEYFILE")
