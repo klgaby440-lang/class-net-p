@@ -8,7 +8,7 @@ on:
     paths:
       - "intranet_server.py"
       - "requirements-intranet.txt"
-      - "start_intranet.ps1"
+      - "start_intranet.bat"
       - ".github/workflows/build-intranet-windows.yml"
 
 permissions:
@@ -26,36 +26,40 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install relay and packaging dependencies
+      - name: Install relay and Nuitka
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-intranet.txt pyinstaller
+          python -m pip install -r requirements-intranet.txt nuitka zstandard
 
-      - name: Build standalone executable
+      - name: Build standalone Windows executable with Nuitka
         shell: pwsh
         run: |
-          pyinstaller --clean --noconfirm --onefile --console --name ClassInkIntranet --collect-all fastapi --collect-all starlette --collect-all uvicorn --collect-all pydantic --collect-all anyio intranet_server.py
-          Copy-Item start_intranet.ps1 dist/start_intranet.ps1
+          python -m nuitka --mode=onefile --windows-console-mode=force --msvc=latest --output-dir=dist --output-filename=ClassInkIntranet.exe --jobs=2 --include-package=fastapi --include-package=starlette --include-package=uvicorn --include-package=pydantic --include-package=anyio --include-package=click --include-package=h11 --include-package=sniffio intranet_server.py
+          if (-not (Test-Path "dist/ClassInkIntranet.exe")) {
+            throw "Nuitka n'a pas produit dist/ClassInkIntranet.exe"
+          }
+          Copy-Item start_intranet.bat dist/start_intranet.bat
 
       - name: Package build information
         shell: pwsh
         run: |
           @"
-          ClassInk Intranet - Windows x64
-          Exécutable : ClassInkIntranet.exe
-          Démarrage : clic droit sur start_intranet.ps1 > Exécuter avec PowerShell
-          Le script demande la clé INTRANET_AUTH_SECRET sans l'écrire dans un fichier.
-          Le serveur écoute sur le port TCP 5001.
+          ClassInk Intranet - Windows x64 - Nuitka
+          Exécutable autonome : ClassInkIntranet.exe
+          Démarrage : double-cliquer sur start_intranet.bat
+          Le serveur demande la clé INTRANET_AUTH_SECRET avec une saisie masquée.
+          Aucun Python ou PowerShell n'est requis sur le PC qui héberge le relais.
+          Port TCP : 5001
           Voir INTRANET.md dans le dépôt pour le réseau local et le certificat HTTPS.
           "@ | Set-Content -Encoding UTF8 dist/LISEZ-MOI.txt
 
-      - name: Upload Windows executable
+      - name: Upload Nuitka executable
         uses: actions/upload-artifact@v4
         with:
-          name: ClassInk-Intranet-Windows-x64
+          name: ClassInk-Intranet-Windows-x64-Nuitka
           path: |
             dist/ClassInkIntranet.exe
-            dist/start_intranet.ps1
+            dist/start_intranet.bat
             dist/LISEZ-MOI.txt
           if-no-files-found: error
           retention-days: 30
