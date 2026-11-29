@@ -48,15 +48,24 @@ Installation des dépendances :
 Créer une clé dédiée aléatoire (ne jamais réutiliser AUTH_SECRET) :
     py -c "import secrets; print(secrets.token_urlsafe(48))"
 
-Configurer cette valeur sous le nom INTRANET_AUTH_SECRET dans les variables d'environnement du service ClassInk sur Render, puis redéployer ce service. Configurer exactement la même valeur sur l'ordinateur intranet :
-    $env:INTRANET_AUTH_SECRET = "COLLER_ICI_LA_CLE_DEDIEE"
+Configurer cette valeur sous le nom INTRANET_AUTH_SECRET dans les variables d'environnement du service ClassInk sur Render, puis redéployer ce service. L'exécutable Windows demande la même clé au démarrage, avec une saisie masquée ; elle n'est pas enregistrée dans un fichier sur l'ordinateur.
 
 Les applications devront ensuite se reconnecter une fois pour recevoir les jetons intranet dédiés. Le relais refuse les anciens jetons cloud et ne connaît pas la clé qui signe les sessions cloud.
 
-Lancer le relais directement avec Python :
+### Installation Windows sans Python ni PowerShell
+
+1. Télécharger l'archive ZIP de ClassInk Intranet pour Windows x64.
+2. Extraire tout son contenu dans un dossier sur l'ordinateur de l'école.
+3. Double-cliquer sur `start_intranet.bat`.
+4. Saisir la clé dédiée `INTRANET_AUTH_SECRET` configurée sur Render. La saisie est masquée.
+5. Laisser la fenêtre ouverte pendant l'utilisation. Pour arrêter le relais, fermer la fenêtre ou utiliser Ctrl+C.
+
+L'archive comprend `ClassInkIntranet.exe`, `start_intranet.bat` et `LISEZ-MOI.txt`. Aucun environnement Python ni PowerShell n'est nécessaire sur l'ordinateur qui héberge le relais.
+
+Pour un lancement manuel en mode développement avec Python installé, exécuter :
     py intranet_server.py
 
-Après compilation Windows, extraire le paquet ZIP puis lancer start_intranet.ps1. Le script demande la clé dédiée de manière masquée et démarre ClassInkIntranet.exe. Gardez la fenêtre ouverte pendant l'utilisation.
+Si la variable `INTRANET_AUTH_SECRET` n'est pas déjà définie, le programme demande la clé de manière masquée au démarrage.
 
 Le relais écoute par défaut sur 0.0.0.0:5001. Réservez une adresse IP locale fixe à cet ordinateur, par exemple 192.168.1.200, ou configurez le nom DNS local serveur-class-net-prime.local.
 
@@ -82,4 +91,4 @@ Le jeton est vérifié hors ligne avec la clé HMAC partagée ; le relais ne con
 
 ## Compilation
 
-Le service peut être lancé directement avec Python pour les essais. La compilation en exécutable Windows (par exemple avec PyInstaller) sera faite à l'étape de compilation, après validation sur le réseau local.
+Le service peut être lancé directement avec Python pour les essais. La version Windows distribuée est compilée avec Nuitka en exécutable autonome (mode onefile). Le paquet ZIP inclut un lanceur .bat qui ne nécessite pas PowerShell.
