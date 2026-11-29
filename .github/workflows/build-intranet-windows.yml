@@ -34,7 +34,7 @@ jobs:
       - name: Build standalone Windows executable with Nuitka
         shell: pwsh
         run: |
-          python -m nuitka --mode=onefile --windows-console-mode=force --msvc=latest --output-dir=dist --output-filename=ClassInkIntranet.exe --jobs=2 --include-package=fastapi --include-package=starlette --include-package=uvicorn --include-package=pydantic --include-package=anyio --include-package=click --include-package=h11 --include-package=sniffio intranet_server.py
+          python -m nuitka --mode=onefile --windows-console-mode=force --msvc=latest --output-dir=dist --output-filename=ClassInkIntranet.exe --jobs=2 --include-package=fastapi --include-package=starlette --include-package=uvicorn --include-package=pydantic --include-package=anyio --include-package=click --include-package=h11 intranet_server.py
           if (-not (Test-Path "dist/ClassInkIntranet.exe")) {
             throw "Nuitka n'a pas produit dist/ClassInkIntranet.exe"
           }
