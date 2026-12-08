@@ -83,6 +83,8 @@ def test_crypt_console_identity_lookup_fails_closed_without_think_service_token(
 def test_manageink_console_requires_authenticated_admin_and_calls_private_aggregate_endpoint(ecosystem_console, monkeypatch):
     import httpx
     client, headers = ecosystem_console
+    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_API_URL", "https://manageink.example.test")
+    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_SERVICE_TOKEN", "ci-manageink-console-token-0123456789abcdef")
     captured = {}
 
     class FakeResponse:
