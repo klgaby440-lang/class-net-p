@@ -1,3 +1,4 @@
+import json
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,9 +13,8 @@ def ecosystem_console(monkeypatch):
     monkeypatch.setattr(main, "THINK_CONSOLE_SERVICE_TOKEN", "")
     monkeypatch.setattr(main, "LLINK_CONSOLE_API_URL", "")
     monkeypatch.setattr(main, "LLINK_CONSOLE_SERVICE_TOKEN", "")
-    monkeypatch.setattr(main, "SOKO_DATABASE_READONLY_URL", "")
-    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_API_URL", "https://manageink.example.test")
-    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_SERVICE_TOKEN", "ci-manageink-console-token-0123456789abcdef")
+    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_API_URL", "")
+    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_SERVICE_TOKEN", "")
     with TestClient(main.app) as client:
         login = client.post(
             "/api/crypt-console/login",
@@ -29,16 +29,44 @@ def test_global_crypt_console_uses_a_separate_admin_key(ecosystem_console):
     assert headers["Authorization"].startswith("Bearer ")
 
 
-def test_global_ecosystem_dashboard_reports_local_classink_and_unconfigured_services(ecosystem_console):
+def test_global_ecosystem_dashboard_reports_all_four_products_and_classink_modules(ecosystem_console):
     client, headers = ecosystem_console
     response = client.get("/api/crypt-console/ecosystem", headers=headers)
     assert response.status_code == 200, response.text
     apps = response.json()["data"]["apps"]
+    assert [row["name"] for row in apps] == ["Llink", "Think", "ManageInk", "ClassInk"]
     by_name = {row["name"]: row for row in apps}
-    assert by_name["ClassInk / PrimeInk"]["status"] == "online"
+    assert by_name["ClassInk"]["status"] == "online"
+    assert by_name["ClassInk"]["management"] == "connected"
+    assert set(by_name["ClassInk"]["metrics"]["modules"]) == {"primeink", "classink", "suivi", "manager"}
     assert by_name["Think"]["status"] == "not_configured"
     assert by_name["Llink"]["status"] == "not_configured"
-    assert by_name["Soko Market"]["status"] == "not_configured"
+    assert by_name["ManageInk"]["status"] == "not_configured"
+
+
+def test_global_ecosystem_includes_anonymized_manageink_commercial_aggregates(ecosystem_console, monkeypatch):
+    client, headers = ecosystem_console
+    monkeypatch.setattr(main, "_manageink_console_overview", lambda: {
+        "status": "ok",
+        "generated_at": "2026-12-08T10:00:00Z",
+        "stores_active": 4,
+        "unique_active_users": 17,
+        "unique_products": 9,
+        "sales_count_total": 12,
+        "purchase_count_total": 3,
+        "commercial_by_currency": {"CDF": {"sales_count": 12, "sales_amount": 98000}},
+        "products": [{"name": "Peinture", "currency": "CDF"}],
+        "privacy": "No shop or owner identifiers.",
+    })
+    response = client.get("/api/crypt-console/ecosystem", headers=headers)
+    assert response.status_code == 200, response.text
+    row = next(item for item in response.json()["data"]["apps"] if item["name"] == "ManageInk")
+    assert row["status"] == "online"
+    assert row["management"] == "connected"
+    assert row["metrics"]["sales_count_total"] == 12
+    assert row["metrics"]["commercial_by_currency"]["CDF"]["sales_amount"] == 98000
+    assert "products" not in row["metrics"]
+    assert "store_id" not in json.dumps(row)
 
 
 def test_crypt_console_identity_lookup_fails_closed_without_think_service_token(ecosystem_console, monkeypatch):
@@ -52,16 +80,11 @@ def test_crypt_console_identity_lookup_fails_closed_without_think_service_token(
     assert "jeton" in response.json()["detail"].lower()
 
 
-def test_crypt_console_soko_queries_fail_closed_without_readonly_database(ecosystem_console):
-    client, headers = ecosystem_console
-    response = client.get("/api/crypt-console/soko/products", headers=headers)
-    assert response.status_code == 503
-    assert "SOKO_DATABASE_READONLY_URL" in response.json()["detail"]
-
-
 def test_manageink_console_requires_authenticated_admin_and_calls_private_aggregate_endpoint(ecosystem_console, monkeypatch):
     import httpx
     client, headers = ecosystem_console
+    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_API_URL", "https://manageink.example.test")
+    monkeypatch.setattr(main, "MANAGEINK_CONSOLE_SERVICE_TOKEN", "ci-manageink-console-token-0123456789abcdef")
     captured = {}
 
     class FakeResponse:

@@ -398,12 +398,10 @@ LLINK_CONSOLE_API_URL = os.getenv(
     "LLINK_CONSOLE_API_URL", "https://llink-usz9.onrender.com"
 ).strip().rstrip("/")
 LLINK_CONSOLE_SERVICE_TOKEN = os.getenv("LLINK_CONSOLE_SERVICE_TOKEN", "").strip()
-SOKO_DATABASE_READONLY_URL = os.getenv("SOKO_DATABASE_READONLY_URL", "").strip()
 MANAGEINK_CONSOLE_API_URL = os.getenv(
     "MANAGEINK_CONSOLE_API_URL", "https://manageink.onrender.com"
 ).strip().rstrip("/")
 MANAGEINK_CONSOLE_SERVICE_TOKEN = os.getenv("MANAGEINK_CONSOLE_SERVICE_TOKEN", "").strip()
-_SOKO_CONSOLE_ENGINE = None
 
 # ---------------------------------------------------------
 # 2. MODÈLES DE BASE DE DONNÉES ENRICHIS
@@ -2590,7 +2588,7 @@ def crypt_console_db_query(payload: dict, db: Session = Depends(get_db), _admin:
 
 
 # ---------------------------------------------------------------------------
-# CRYPT GLOBAL CONSOLE — integrations Think, Llink et Soko Market
+# CRYPT GLOBAL CONSOLE — supervision des produits CRYPT
 # ---------------------------------------------------------------------------
 
 def _crypt_remote_json(
@@ -2713,61 +2711,74 @@ def _crypt_service_health(service_name: str, base_url: str) -> dict:
         return {"name": service_name, "status": "offline", "message": "Serveur injoignable"}
 
 
-def _get_soko_console_engine():
-    global _SOKO_CONSOLE_ENGINE
-    if not SOKO_DATABASE_READONLY_URL:
-        return None
-    if _SOKO_CONSOLE_ENGINE is not None:
-        return _SOKO_CONSOLE_ENGINE
-    database_url = SOKO_DATABASE_READONLY_URL
-    if database_url.startswith("postgres://"):
-        database_url = database_url.replace("postgres://", "postgresql://", 1)
-    _SOKO_CONSOLE_ENGINE = create_engine(
-        database_url,
-        pool_pre_ping=True,
-        pool_size=1,
-        max_overflow=0,
-        connect_args={"connect_timeout": 5},
-    )
-    return _SOKO_CONSOLE_ENGINE
-
-
-def _soko_read_query(sql: str, params: Optional[dict] = None):
-    soko_engine = _get_soko_console_engine()
-    if soko_engine is None:
-        raise HTTPException(status_code=503, detail="SOKO_DATABASE_READONLY_URL n'est pas configurée.")
-    try:
-        with soko_engine.connect() as connection:
-            connection.execute(text("SET TRANSACTION READ ONLY"))
-            connection.execute(text("SET LOCAL statement_timeout = '5000ms'"))
-            result = connection.execute(text(sql), params or {})
-            rows = [dict(row._mapping) for row in result.fetchall()]
-            connection.rollback()
-            return rows
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("CRYPT Console: lecture Soko Market impossible.")
-        raise HTTPException(status_code=503, detail="Lecture Soko Market indisponible. Vérifiez le compte PostgreSQL en lecture seule.") from exc
-
 
 @app.get("/api/crypt-console/ecosystem")
 def crypt_console_ecosystem(
     db: Session = Depends(get_db),
     _admin: dict = Depends(require_crypt_admin),
 ):
+    """Vue agrégée des quatre produits CRYPT, sans données individuelles."""
     now = datetime.utcnow()
+    recent = now - timedelta(minutes=5)
+    day_ago = now - timedelta(hours=24)
+    error_types = ("api_error", "client_error", "sync_error", "login_error")
+
+    module_specs = (
+        ("primeink", "PrimeInk"),
+        ("classink", "ClassInk App"),
+        ("suivi", "Suivi"),
+        ("manager", "ClassInk Manager"),
+    )
+    modules = {}
+    for app_key, label in module_specs:
+        modules[app_key] = {
+            "name": label,
+            "devices_total": db.query(CryptDeviceSession).filter(
+                CryptDeviceSession.app == app_key
+            ).count(),
+            "devices_online": db.query(CryptDeviceSession).filter(
+                CryptDeviceSession.app == app_key,
+                CryptDeviceSession.last_seen >= recent,
+            ).count(),
+            "events_24h": db.query(CryptTelemetryEvent).filter(
+                CryptTelemetryEvent.app == app_key,
+                CryptTelemetryEvent.created_at >= day_ago,
+            ).count(),
+            "errors_24h": db.query(CryptTelemetryEvent).filter(
+                CryptTelemetryEvent.app == app_key,
+                CryptTelemetryEvent.created_at >= day_ago,
+                CryptTelemetryEvent.event_type.in_(error_types),
+            ).count(),
+            "open_tickets": db.query(CryptSupportTicket).filter(
+                CryptSupportTicket.app == app_key,
+                CryptSupportTicket.status == "open",
+            ).count(),
+        }
+
     classink = {
-        "name": "ClassInk / PrimeInk",
+        "name": "ClassInk",
         "status": "online",
-        "message": "Base et API ClassInk opérationnelles",
+        "management": "connected",
+        "message": "Base CRYPT et données opérationnelles ClassInk accessibles",
         "metrics": {
             "schools": db.query(SchoolInformation).count(),
             "teachers": db.query(Teacher).count(),
             "students": db.query(SchoolStudentInformation).count(),
+            "devices_total": db.query(CryptDeviceSession).count(),
             "devices_online": db.query(CryptDeviceSession).filter(
-                CryptDeviceSession.last_seen >= now - timedelta(minutes=5)
+                CryptDeviceSession.last_seen >= recent
             ).count(),
+            "events_24h": db.query(CryptTelemetryEvent).filter(
+                CryptTelemetryEvent.created_at >= day_ago
+            ).count(),
+            "errors_24h": db.query(CryptTelemetryEvent).filter(
+                CryptTelemetryEvent.created_at >= day_ago,
+                CryptTelemetryEvent.event_type.in_(error_types),
+            ).count(),
+            "open_tickets": db.query(CryptSupportTicket).filter(
+                CryptSupportTicket.status == "open"
+            ).count(),
+            "modules": modules,
         },
     }
 
@@ -2795,41 +2806,39 @@ def crypt_console_ecosystem(
         llink["management"] = "not_configured" if exc.status_code == 503 else "unavailable"
         llink["management_message"] = exc.detail
 
-    soko = {
-        "name": "Soko Market",
+    manageink = {
+        "name": "ManageInk",
         "status": "not_configured",
-        "message": "Connexion PostgreSQL en lecture seule non configurée",
-        "management": "read_only",
+        "management": "not_configured",
+        "message": "Connexion de supervision ManageInk non configurée",
+        "metrics": {},
     }
-    if SOKO_DATABASE_READONLY_URL:
-        try:
-            products = _soko_read_query(
-                "SELECT COUNT(*) AS products, COALESCE(SUM(quantite), 0) AS units, "
-                "COUNT(*) FILTER (WHERE quantite <= seuil_critique) AS low_stock FROM products"
-            )[0]
-            sales = _soko_read_query(
-                "SELECT COUNT(*) AS sales, COALESCE(SUM(total_amount), 0) AS revenue FROM sales"
-            )[0]
-            accounts = _soko_read_query("SELECT COUNT(*) AS users FROM users")[0]
-            soko.update({
-                "status": "online",
-                "message": "Base Soko Market connectée en lecture seule",
-                "metrics": {
-                    "products": int(products["products"] or 0),
-                    "units": int(products["units"] or 0),
-                    "low_stock": int(products["low_stock"] or 0),
-                    "sales": int(sales["sales"] or 0),
-                    "revenue": float(sales["revenue"] or 0),
-                    "users": int(accounts["users"] or 0),
-                },
-            })
-        except HTTPException as exc:
-            soko.update({"status": "degraded", "message": exc.detail})
+    try:
+        overview = _manageink_console_overview()
+        # The detailed product catalogue is loaded only in the ManageInk page.
+        # The ecosystem card receives aggregates only, never shop/member IDs.
+        manage_metrics = {
+            key: value for key, value in overview.items()
+            if key not in ("products", "privacy")
+        }
+        manageink.update({
+            "status": "online",
+            "management": "connected",
+            "message": "API ManageInk et agrégats anonymisés accessibles",
+            "metrics": manage_metrics,
+        })
+    except HTTPException as exc:
+        manageink.update({
+            "status": "not_configured" if exc.status_code == 503 else
+                     "offline" if exc.status_code in (502, 504) else "degraded",
+            "management": "not_configured" if exc.status_code == 503 else "unavailable",
+            "message": exc.detail,
+        })
 
     return {
         "status": True,
         "data": {
-            "apps": [classink, think, llink, soko],
+            "apps": [llink, think, manageink, classink],
             "snapshot_at": now.isoformat() + "Z",
         },
     }
@@ -2917,34 +2926,6 @@ def crypt_console_identity_llink_status(
     finally:
         _audit_db.close()
     return result
-
-
-@app.get("/api/crypt-console/soko/products")
-def crypt_console_soko_products(
-    limit: int = 100,
-    _admin: dict = Depends(require_crypt_admin),
-):
-    limit = max(1, min(int(limit or 100), 300))
-    rows = _soko_read_query(
-        "SELECT id, nom, quantite, p_a_u, p_v_u, seuil_critique, updated_at "
-        "FROM products ORDER BY nom ASC LIMIT :limit",
-        {"limit": limit},
-    )
-    return {"status": True, "data": rows}
-
-
-@app.get("/api/crypt-console/soko/sales")
-def crypt_console_soko_sales(
-    limit: int = 100,
-    _admin: dict = Depends(require_crypt_admin),
-):
-    limit = max(1, min(int(limit or 100), 300))
-    rows = _soko_read_query(
-        "SELECT id, user_id, total_amount, created_at FROM sales "
-        "ORDER BY created_at DESC LIMIT :limit",
-        {"limit": limit},
-    )
-    return {"status": True, "data": rows}
 
 
 @app.post("/api/telemetry/events")
