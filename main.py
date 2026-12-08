@@ -10,7 +10,7 @@ from typing import Optional, Dict, Any, List
 import httpx
 from urllib.parse import quote
 from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, status, Header, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, ForeignKey, Text, JSON, Float, text, func, UniqueConstraint, CheckConstraint, or_
@@ -399,6 +399,10 @@ LLINK_CONSOLE_API_URL = os.getenv(
 ).strip().rstrip("/")
 LLINK_CONSOLE_SERVICE_TOKEN = os.getenv("LLINK_CONSOLE_SERVICE_TOKEN", "").strip()
 SOKO_DATABASE_READONLY_URL = os.getenv("SOKO_DATABASE_READONLY_URL", "").strip()
+MANAGEINK_CONSOLE_API_URL = os.getenv(
+    "MANAGEINK_CONSOLE_API_URL", "https://manageink.onrender.com"
+).strip().rstrip("/")
+MANAGEINK_CONSOLE_SERVICE_TOKEN = os.getenv("MANAGEINK_CONSOLE_SERVICE_TOKEN", "").strip()
 _SOKO_CONSOLE_ENGINE = None
 
 # ---------------------------------------------------------
@@ -2350,6 +2354,11 @@ def crypt_console_login(payload: dict, request: Request, db: Session = Depends(g
     )
 
 
+@app.get("/api/wake", include_in_schema=False)
+def wake():
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/crypt-console/overview")
 def crypt_console_overview(db: Session = Depends(get_db), _admin: dict = Depends(require_crypt_admin)):
     now = datetime.utcnow()
@@ -2632,6 +2641,58 @@ def _crypt_remote_json(
         raise HTTPException(status_code=502, detail=f"Impossible de joindre {service_name}.") from None
     except ValueError:
         raise HTTPException(status_code=502, detail=f"Réponse JSON invalide de {service_name}.") from None
+
+
+def _manageink_console_overview() -> dict:
+    if not MANAGEINK_CONSOLE_API_URL:
+        raise HTTPException(status_code=503, detail="URL ManageInk non configurée.")
+    if len(MANAGEINK_CONSOLE_SERVICE_TOKEN) < 32:
+        raise HTTPException(status_code=503, detail="Jeton de supervision ManageInk non configuré.")
+    try:
+        with httpx.Client(timeout=httpx.Timeout(25.0, connect=8.0)) as client:
+            response = client.get(
+                MANAGEINK_CONSOLE_API_URL + "/api/platform/console/overview",
+                headers={
+                    "X-ManageInk-Platform-Key": MANAGEINK_CONSOLE_SERVICE_TOKEN,
+                    "Accept": "application/json",
+                    "Cache-Control": "no-store",
+                },
+            )
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", "")
+            except Exception:
+                detail = ""
+            status_code = response.status_code if response.status_code in (401, 403, 404, 503) else 502
+            raise HTTPException(status_code=status_code, detail=f"ManageInk : {str(detail or 'service indisponible')[:240]}")
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("status") != "ok":
+            raise HTTPException(status_code=502, detail="Réponse de supervision ManageInk invalide.")
+        return payload
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Délai dépassé pour ManageInk.") from None
+    except httpx.RequestError:
+        raise HTTPException(status_code=502, detail="Impossible de joindre ManageInk.") from None
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Réponse JSON invalide de ManageInk.") from None
+
+
+@app.get("/api/crypt-console/manageink/overview")
+def crypt_console_manageink_overview(
+    db: Session = Depends(get_db),
+    _admin: dict = Depends(require_crypt_admin),
+):
+    data = _manageink_console_overview()
+    _crypt_audit(db, "manageink_aggregate_catalog_viewed", "ManageInk", {
+        "stores_active": data.get("stores_active", 0),
+        "unique_active_users": data.get("unique_active_users", 0),
+        "unique_products": data.get("unique_products", 0),
+    })
+    db.commit()
+    return {"status": True, "data": data}
+
 
 
 def _crypt_service_health(service_name: str, base_url: str) -> dict:
