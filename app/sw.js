@@ -61,9 +61,8 @@ self.addEventListener("fetch", event => {
     return;
   }
 
-  // Only the two public app shells are allowed to use a shell cache. Private
-  // interfaces expose no school data to this worker and do not cache runtime fetches.
-  if (true && (url.href === ICON_URL || url.href === BRAND_LOGO_URL || url.href === CRYPT_LOGO_URL)) {
+  // Cache only the app's local branding assets; API responses are never cached.
+  if ([ICON_URL, BRAND_LOGO_URL, CRYPT_LOGO_URL].includes(url.href)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);
