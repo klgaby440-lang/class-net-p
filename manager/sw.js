@@ -1,4 +1,4 @@
-/* ClassInk Manager PWA · cache statique seulement */
+/* ClassInk Manager PWA · cache statique uniquement, aucune donnée d’établissement */
 "use strict";
 const CACHE_PREFIX = "manager-pwa-shell-";
 const CACHE_NAME = CACHE_PREFIX + "v2";
@@ -42,33 +42,24 @@ self.addEventListener("fetch", event => {
   if (request.mode === "navigate") {
     event.respondWith((async () => {
       try {
-        // Les documents Suivi/Manager sont toujours récupérés frais et jamais mis en cache.
+        // Les documents sont toujours récupérés frais et ne sont jamais ajoutés au cache runtime.
         return await fetch(request, { cache: "no-store" });
       } catch (error) {
         const cache = await caches.open(CACHE_NAME);
-        return 
-          (await cache.match(OFFLINE_URL)) || new Response(
-            "Connexion Internet requise pour accéder à ClassInk Manager.",
-            { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }
-          );
+        return (await cache.match(OFFLINE_URL)) || new Response(
+          "Connexion Internet requise pour accéder à ClassInk Manager.",
+          { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }
+        );
       }
     })());
     return;
   }
 
-  // Icônes et logos uniquement : jamais de réponse API ni de données scolaires.
+  // Les icônes ont été préchargées à l'installation : lecture seule, sans écriture runtime.
   if ([ICON_URL, ICON_192_URL, ICON_512_URL].includes(url.href)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      try {
-        const response = await fetch(request);
-        if (response && response.ok) await cache.put(request, response.clone());
-        return response;
-      } catch (error) {
-        return new Response("", { status: 504 });
-      }
+      return (await cache.match(request)) || fetch(request);
     })());
   }
 });
