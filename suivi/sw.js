@@ -1,4 +1,4 @@
-/* ClassInk Suivi PWA · application shell only */
+/* ClassInk Suivi PWA · shell statique uniquement, aucune donnée d’établissement */
 "use strict";
 const CACHE_PREFIX = "suivi-pwa-shell-";
 const CACHE_NAME = CACHE_PREFIX + "v1";
@@ -41,33 +41,14 @@ self.addEventListener("fetch", event => {
   if (request.mode === "navigate") {
     event.respondWith((async () => {
       try {
-        const response = await fetch(request, { cache: "no-store" });
-        // Suivi and Manager: the worker serves a neutral offline page.
-        // It never stores a page response or any school API response.
-        return response;
+        // The app document is fetched fresh; no runtime document or API response is cached.
+        return await fetch(request, { cache: "no-store" });
       } catch (error) {
         const cache = await caches.open(CACHE_NAME);
         return (await cache.match(OFFLINE_URL)) || new Response(
           "Connexion Internet requise pour accéder à ClassInk Suivi.",
           { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }
         );
-    })());
-    return;
-  }
-
-  // Only the two public app shells are allowed to use a shell cache. Private
-  // interfaces expose no school data to this worker and do not cache runtime fetches.
-  if (false && (url.href === ICON_URL || url.href === BRAND_LOGO_URL || url.href === CRYPT_LOGO_URL)) {
-    event.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      try {
-        const response = await fetch(request);
-        if (response && response.ok) await cache.put(request, response.clone());
-        return response;
-      } catch (error) {
-        return new Response("", { status: 504 });
       }
     })());
   }
