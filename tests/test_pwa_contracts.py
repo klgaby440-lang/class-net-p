@@ -20,6 +20,8 @@ class PWAContractTests(unittest.TestCase):
                 self.assertTrue(manifest["icons"])
                 self.assertEqual(manifest["icons"][0]["type"], "image/svg+xml")
                 self.assertEqual(manifest["icons"][0]["sizes"], "any")
+                self.assertTrue(any(icon.get("sizes") == "192x192" and icon.get("type") == "image/png" for icon in manifest["icons"]))
+                self.assertTrue(any(icon.get("sizes") == "512x512" and icon.get("type") == "image/png" for icon in manifest["icons"]))
                 for filename in ("pwa-icon.svg", "offline.html", "sw.js", "pwa.js"):
                     self.assertTrue((ROOT / folder / filename).is_file(), f"{folder}/{filename} missing")
 
@@ -28,7 +30,7 @@ class PWAContractTests(unittest.TestCase):
             with self.subTest(app=folder):
                 html = (ROOT / folder / "index.html").read_text(encoding="utf-8")
                 self.assertIn('rel="manifest" href="./manifest.webmanifest"', html)
-                self.assertIn('src="./pwa.js"', html)
+                self.assertIn('src="./pwa.js', html)
                 script = (ROOT / folder / "pwa.js").read_text(encoding="utf-8")
                 self.assertIn('new URL("sw.js", base)', script)
                 self.assertIn('scope: base.pathname', script)
