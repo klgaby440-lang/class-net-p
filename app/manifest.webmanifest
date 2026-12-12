@@ -1,0 +1,28 @@
+{
+  "id": "./",
+  "name": "ClassInk App",
+  "short_name": "ClassInk",
+  "description": "Application de gestion pédagogique pour les enseignants.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#211538",
+  "theme_color": "#412b66",
+  "categories": [
+    "education",
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "./pwa-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

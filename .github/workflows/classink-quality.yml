@@ -6,6 +6,7 @@ on:
       - main
       - fix/classink-reliability-photo-imports
       - feature/crypt-command-center-primeink-stateless-20261110
+      - feature/classink-pwa-install
   pull_request:
     branches:
       - main
